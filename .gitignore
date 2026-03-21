@@ -1,0 +1,23 @@
+# Dependencies
+node_modules/
+package-lock.json
+
+# Build output
+dist/
+
+# Schema storage (generated)
+schema/k8s-swagger.json
+
+# IDEs/System
+.vscode/
+.idea/
+.DS_Store
+*.log
+
+# Vitest
+tests/automated/**/*.js
+tests/automated/**/*.d.ts
+tests/automated/**/*.map
+tests/*.js
+tests/*.d.ts
+tests/*.map

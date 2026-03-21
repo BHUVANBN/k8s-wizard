@@ -1,0 +1,1 @@
+{"version":3,"file":"renderer.d.ts","sourceRoot":"","sources":["renderer.ts"],"names":[],"mappings":"AAEA,OAAO,KAAK,EAAE,QAAQ,EAAE,MAAM,iBAAiB,CAAC;AAEhD,qBAAa,aAAa;IACxB,MAAM,CAAC,WAAW,CAAC,KAAK,EAAE,QAAQ;IAWlC,MAAM,CAAC,UAAU,CAAC,IAAI,EAAE,MAAM;CAK/B"}
