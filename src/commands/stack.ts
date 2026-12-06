@@ -9,6 +9,8 @@ import { requireInteractive } from '../utils/terminal.js';
 export interface StackConfig {
   name: string;
   namespace?: string;
+  /** Include a Namespace manifest for `namespace`. */
+  createNamespace?: boolean;
   image: string;
   containerPort: number;
   replicas: number;
@@ -74,6 +76,10 @@ export function buildStack(cfg: StackConfig): any[] {
       }
     }
   ];
+
+  if (cfg.namespace && cfg.createNamespace) {
+    docs.unshift({ apiVersion: 'v1', kind: 'Namespace', metadata: { name: cfg.namespace } });
+  }
 
   if (cfg.ingress) {
     docs.push({
@@ -152,7 +158,12 @@ export async function stackAction(options: StackOptions = {}) {
   }))!;
 
   const cfg: StackConfig = { name, image, containerPort, replicas, serviceType, servicePort };
-  if (namespace) cfg.namespace = namespace;
+  if (namespace) {
+    cfg.namespace = namespace;
+    if (namespace !== 'default') {
+      cfg.createNamespace = await confirm({ message: `Include a Namespace manifest that creates "${namespace}"?`, default: true });
+    }
+  }
 
   if (await confirm({ message: 'Set CPU/memory requests and limits? (recommended)', default: true })) {
     const cpuRequest = (await input({ message: 'CPU request', default: '100m', validate: quantity })).trim();

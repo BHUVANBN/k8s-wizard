@@ -36,6 +36,7 @@ const FIELD_PRIORITY = ['metadata', 'name', 'namespace', 'labels', 'image', 'typ
 const DNS_LABEL_PARENTS = new Set(['containers', 'initContainers', 'ephemeralContainers', 'volumes', 'volumeMounts']);
 
 const QUANTITY_REF = 'io.k8s.apimachinery.pkg.api.resource.Quantity';
+const CONTAINER_LISTS = new Set(['containers', 'initContainers', 'ephemeralContainers']);
 
 /** First sentence of a schema description, flattened and truncated. */
 export function shortDescription(desc: string | undefined, max = 80): string {
@@ -239,6 +240,8 @@ export class PromptEngine {
     const isRootMetadata = context.path.length === 1 && context.path[0] === 'metadata';
     // Every top-level object needs a name, even though the schema cannot express it (generateName exists).
     if (isRootMetadata && name === 'name') required = true;
+    // The API server requires an image for every container (the schema leaves it optional for config tools).
+    if (name === 'image' && CONTAINER_LISTS.has(parent)) required = true;
     const newContext: PromptContext = { ...context, path: [...context.path, name] };
 
     const hint = getHint(name);
@@ -270,7 +273,7 @@ export class PromptEngine {
         return picked === SKIP ? undefined : picked;
       }
 
-      let defaultValue: string | undefined;
+      let defaultValue: string | undefined = rule?.default;
       if (name === 'name' && DNS_LABEL_PARENTS.has(parent) && parent !== 'volumeMounts') {
         defaultValue = context.state.rootName;
       }

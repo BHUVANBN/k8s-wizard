@@ -42,6 +42,13 @@ describe('Stack generation', () => {
     expect(ing.spec.tls[0].secretName).toBe('shop-tls');
   });
 
+  it('can create the namespace it deploys into, first in the file', () => {
+    const out = YamlBuilder.build(buildStack({ ...base, namespace: 'prod', createNamespace: true }));
+    const docs = yaml.loadAll(out) as any[];
+    expect(docs.map((d) => d.kind)).toEqual(['Namespace', 'Deployment', 'Service']);
+    expect(docs[0].metadata).toEqual({ name: 'prod' });
+  });
+
   it('renders as a valid multi-document YAML stream', () => {
     const out = YamlBuilder.build(buildStack(base));
     const docs = yaml.loadAll(out) as any[];

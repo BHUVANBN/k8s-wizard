@@ -122,3 +122,22 @@ describe('Server-side rules (semantic checks)', () => {
     for (const bad of ['daily', '* * * *', '0 3 * * * *']) expect(Validators.cron(bad), bad).not.toBe(true);
   });
 });
+
+describe('Server rules found by the real-cluster check', () => {
+  const paths = (doc: any) => semanticChecks(doc).map(([p]) => p);
+  it('requires an image for every container', () => {
+    expect(paths({ kind: 'Pod', spec: { containers: [{ name: 'a' }] } })).toEqual(['spec.containers[0].image']);
+    expect(paths({ kind: 'CronJob', spec: { schedule: '@daily', jobTemplate: { spec: { template: { spec: { restartPolicy: 'Never', containers: [{ name: 'a' }] } } } } } }))
+      .toEqual(['spec.jobTemplate.spec.template.spec.containers[0].image']);
+  });
+  it('rejects hand-written Job selectors', () => {
+    expect(paths({ kind: 'Job', spec: { selector: { matchLabels: { a: 'b' } }, template: { spec: { restartPolicy: 'Never' } } } })).toEqual(['spec.selector']);
+  });
+  it('requires a group/version for HPA targets', () => {
+    expect(paths({ kind: 'HorizontalPodAutoscaler', spec: { scaleTargetRef: { kind: 'Deployment', name: 'web' } } })).toEqual(['spec.scaleTargetRef.apiVersion']);
+  });
+  it('requires a port on Ingress Service backends', () => {
+    const ing = { kind: 'Ingress', spec: { rules: [{ http: { paths: [{ path: '/', pathType: 'Prefix', backend: { service: { name: 's' } } }] } }] } };
+    expect(paths(ing)).toEqual(['spec.rules[0].http.paths[0].backend.service.port']);
+  });
+});

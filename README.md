@@ -23,7 +23,7 @@ into the generator.
 - **Checks its own output**: every generated manifest is validated before you save it, and
   `k8s-wizard validate` checks any YAML file offline.
 - **Visual builder**: a split-screen editor with live YAML preview for final edits (edit, add, delete, undo).
-- **Workload stacks**: a Deployment + Service (+ optional Ingress, resources and probes) wired together in one short flow.
+- **Workload stacks**: a Deployment + Service (+ optional Namespace, Ingress, resources and probes) wired together in one short flow.
 - **Learn mode**: 19 chapters and 59 topics in a navigable terminal UI with YAML examples.
 - **No cluster needed**: runs fully locally. The schema (~4 MB) downloads automatically the first time you use it.
 
