@@ -32,6 +32,38 @@ export const RESOURCE_HINTS: Record<string, Hint> = {
     summary: 'Runs Jobs on a repeating schedule (like crontab).',
     details: 'Uses the Unix cron format (* * * * *). Great for daily backups or repetitive maintenance.'
   },
+  'ConfigMap': {
+    summary: 'Stores non-secret configuration as key/value pairs for Pods to consume.',
+    details: 'Mount it as files or expose keys as environment variables. Values must be strings.'
+  },
+  'Job': {
+    summary: 'Runs Pods until a task completes successfully.',
+    details: 'Use for one-off work such as migrations. Set backoffLimit to control retries.'
+  },
+  'DaemonSet': {
+    summary: 'Runs one copy of a Pod on every (matching) node.',
+    details: 'Typical for log collectors, node monitoring agents and CNI/storage plugins.'
+  },
+  'PersistentVolumeClaim': {
+    summary: 'Requests storage (size + access mode) that Pods can mount.',
+    details: 'Set spec.resources.requests.storage (e.g. storage=10Gi) and accessModes. A StorageClass provisions the volume.'
+  },
+  'HorizontalPodAutoscaler': {
+    summary: 'Scales a Deployment/StatefulSet based on CPU, memory or custom metrics.',
+    details: 'Requires metrics-server. The target workload must set resource requests for utilization targets to work.'
+  },
+  'NetworkPolicy': {
+    summary: 'Firewall rules for Pod traffic, selected by labels.',
+    details: 'Only enforced if your CNI supports it (Calico, Cilium, ...). An empty podSelector selects all Pods in the namespace.'
+  },
+  'ServiceAccount': {
+    summary: 'An identity for processes running in Pods.',
+    details: 'Bind Roles to it with a RoleBinding to grant API permissions.'
+  },
+  'Role': {
+    summary: 'A set of namespaced API permissions (verbs on resources).',
+    details: 'Grant it to users or ServiceAccounts with a RoleBinding. Use ClusterRole for cluster-wide permissions.'
+  },
   'Ingress': {
     summary: 'Manages external access to Services, typically HTTP.',
     details: 'Requires an Ingress Controller like NGINX. Provides TLS termination and path-based routing.'

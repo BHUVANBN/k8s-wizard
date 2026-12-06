@@ -1,5 +1,8 @@
 import yaml from 'js-yaml';
 
+/** Keys that conventionally come first, in this order; everything else is alphabetical. */
+const KEY_ORDER = ['apiVersion', 'kind', 'metadata', 'name', 'namespace', 'labels', 'annotations', 'spec'];
+
 export class YamlBuilder {
   static build(data: any): string {
     if (Array.isArray(data)) {
@@ -10,7 +13,7 @@ export class YamlBuilder {
   }
 
   private static buildSingle(doc: any): string {
-    const sortedData = this.sortKeys(doc);
+    const sortedData = this.normalize(doc);
     return yaml.dump(sortedData, {
       indent: 2,
       lineWidth: -1,
@@ -56,16 +59,16 @@ export class YamlBuilder {
     });
   }
 
-  private static sortKeys(data: any): any {
+  /** Returns a copy with keys in conventional Kubernetes order (the order used in the YAML output). */
+  static normalize(data: any): any {
     if (Array.isArray(data)) {
-      return data.map(item => this.sortKeys(item));
+      return data.map(item => this.normalize(item));
     }
     
     if (data !== null && typeof data === 'object') {
       const keys = Object.keys(data).sort((a, b) => {
-        const order = ['apiVersion', 'kind', 'metadata', 'spec'];
-        const aIdx = order.indexOf(a);
-        const bIdx = order.indexOf(b);
+        const aIdx = KEY_ORDER.indexOf(a);
+        const bIdx = KEY_ORDER.indexOf(b);
         
         if (aIdx !== -1 && bIdx !== -1) return aIdx - bIdx;
         if (aIdx !== -1) return -1;
@@ -76,7 +79,7 @@ export class YamlBuilder {
 
       const sorted: any = {};
       for (const key of keys) {
-        sorted[key] = this.sortKeys(data[key]);
+        sorted[key] = this.normalize(data[key]);
       }
       return sorted;
     }

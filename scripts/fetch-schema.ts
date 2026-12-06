@@ -1,40 +1,15 @@
-import fs from 'fs';
-import path from 'path';
-import https from 'https';
+// Dev helper: downloads the Kubernetes OpenAPI spec into ./schema of this checkout.
+// Usage: npm run fetch-schema [-- <version>]   e.g. npm run fetch-schema -- 1.31
+import { downloadSchema } from '../src/schema/fetcher.js';
+import { bundledSchemaPath } from '../src/schema/loader.js';
 
-const SCHEMA_URL = 'https://raw.githubusercontent.com/kubernetes/kubernetes/master/api/openapi-spec/swagger.json';
-const OUTPUT_PATH = path.join(process.cwd(), 'schema', 'k8s-swagger.json');
+const version = process.argv[2] ?? 'master';
+const target = bundledSchemaPath();
 
-async function downloadSchema() {
-  console.log(`Downloading Kubernetes schema from ${SCHEMA_URL}...`);
-  
-  return new Promise<void>((resolve, reject) => {
-    https.get(SCHEMA_URL, (res: any) => {
-      if (res.statusCode !== 200) {
-        reject(new Error(`Failed to download schema: ${res.statusCode}`));
-        return;
-      }
-
-      const file = fs.createWriteStream(OUTPUT_PATH);
-      res.pipe(file);
-
-      file.on('finish', () => {
-        file.close();
-        console.log(`Schema downloaded and saved to ${OUTPUT_PATH}`);
-        resolve();
-      });
-
-      file.on('error', (err: Error) => {
-        fs.unlink(OUTPUT_PATH, () => {});
-        reject(err);
-      });
-    }).on('error', (err: Error) => {
-      reject(err);
-    });
+console.log(`Downloading Kubernetes schema (${version})...`);
+downloadSchema(target, version)
+  .then((url) => console.log(`Schema downloaded from ${url}\nSaved to ${target}`))
+  .catch((err) => {
+    console.error('Error downloading schema:', err.message);
+    process.exit(1);
   });
-}
-
-downloadSchema().catch((err) => {
-  console.error('Error downloading schema:', err);
-  process.exit(1);
-});

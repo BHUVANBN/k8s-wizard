@@ -1,23 +1,29 @@
 # Dependencies
 node_modules/
-package-lock.json
 
 # Build output
 dist/
+*.tsbuildinfo
+
+# Compiled files must never be written next to the sources
+src/**/*.js
+src/**/*.d.ts
+src/**/*.map
+scripts/**/*.js
+scripts/**/*.d.ts
+scripts/**/*.map
+tests/**/*.js
+tests/**/*.d.ts
+tests/**/*.map
 
 # Schema storage (generated)
 schema/k8s-swagger.json
+
+# Generated manifests from manual testing
+*.generated.yaml
 
 # IDEs/System
 .vscode/
 .idea/
 .DS_Store
 *.log
-
-# Vitest
-tests/automated/**/*.js
-tests/automated/**/*.d.ts
-tests/automated/**/*.map
-tests/*.js
-tests/*.d.ts
-tests/*.map

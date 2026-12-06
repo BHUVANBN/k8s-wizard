@@ -507,8 +507,21 @@ spec:
       id: 'ext-gw',
       title: 'Gateway API',
       type: 'topic',
-      body: 'The future of K8s networking. Expressive, role-oriented, and solves many Ingress limitations.',
-      generateLink: 'Gateway'
+      body: 'The future of K8s networking. Expressive, role-oriented, and solves many Ingress limitations.\nResources are split by role: GatewayClass (infra provider), Gateway (cluster operator) and HTTPRoute / GRPCRoute (app developers).\nGateway API is installed as CRDs (kubectl apply -f the standard-install.yaml from gateway-api releases), so it is not part of the core schema this generator uses.',
+      yaml: `apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: web
+spec:
+  parentRefs:
+    - name: my-gateway
+  hostnames: ["app.example.com"]
+  rules:
+    - matches:
+        - path: { type: PathPrefix, value: / }
+      backendRefs:
+        - name: web
+          port: 80`
     },
 
     // --- 18: DEBUGGING ---
