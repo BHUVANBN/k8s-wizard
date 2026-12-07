@@ -17,9 +17,16 @@ into the generator.
 - **Correct types**: maps (`labels`, `data`, `resources.limits`) are entered as `key=value, key2=value2`.
   `targetPort: 8080` stays a number and `targetPort: http` a named port. Secret `data` is base64-encoded for you, and `key=@file` (or `@file` for certificate fields) reads the value from a file.
   Quantities (`500m`, `128Mi`) and label syntax are validated as you type.
-- **Knows what the API server will reject**: Jobs are asked for `restartPolicy` (Never/OnFailure), Services
-  must get a port (or an `externalName`), PVCs a size, Ingress paths must start with `/`, CronJob schedules
-  are checked. Fixed choices (Service `type`, `imagePullPolicy`, `pathType`, …) are pick lists.
+- **Knows what the API server will reject**: the schema marks few fields as required, but the API server
+  enforces many more rules. The wizard knows them: Jobs are asked for `restartPolicy` (Never/OnFailure),
+  Services must get a port (or an `externalName`), PVCs and PersistentVolumes a size, Ingress paths must start
+  with `/`, CronJob schedules are checked, a PersistentVolume must pick a volume source, a ClusterRoleBinding
+  can only reference a ClusterRole, admission policies get complete resource rules, and so on. Fixed choices
+  (Service `type`, `imagePullPolicy`, `pathType`, CSR `usages`, …) are pick lists.
+- **Fills in what Kubernetes derives**: an APIService is named `<version>.<group>` and a CRD `<plural>.<group>`
+  automatically. RBAC `apiGroup` values are set for you.
+- **Tested against a real cluster**: every resource kind it offers (68 kinds, 89 API versions) is generated
+  and checked with `kubectl apply --dry-run=server --validate=strict` on a Kubernetes v1.37 cluster.
 - **Checks its own output**: every generated manifest is validated before you save it, and
   `k8s-wizard validate` checks any YAML file offline.
 - **Visual builder**: a split-screen editor with live YAML preview for final edits (edit, add, delete, undo).
@@ -29,11 +36,21 @@ into the generator.
 
 ## Installation
 
-Requires Node.js 20 or newer.
+Requires **Linux** and **Node.js 20 or newer**. macOS and Windows are not supported.
+
+From a source checkout:
 
 ```bash
-npm install -g k8s-wizard
+git clone <repo> && cd k8s-wizard
+npm install
+npm run build
+npm install -g .          # installs the `k8s-wizard` command
 ```
+
+Once published to npm: `npm install -g k8s-wizard`.
+
+Check the setup with `k8s-wizard doctor`. The first command that needs the schema downloads it (~4 MB, needs
+internet once); after that everything runs offline.
 
 ## Usage
 
@@ -52,15 +69,33 @@ k8s-wizard learn --list             # list all topics and ids
 k8s-wizard validate app.yaml more.yaml   # check files offline against the schema
 
 k8s-wizard fetch-schema             # update the schema to the newest released Kubernetes
-k8s-wizard fetch-schema -k 1.31     # use the schema of a specific Kubernetes version
+k8s-wizard fetch-schema -k 1.31     # match the schema to your cluster's version
+k8s-wizard fetch-schema -k master   # unreleased development schema (not accepted by released clusters)
 k8s-wizard doctor                   # show which schema is used and check the setup
 ```
+
+### Matching your cluster's version
+
+The default schema is the newest Kubernetes release. An older cluster rejects fields it doesn't know yet
+(`unknown field ...`), so if your cluster is older, run `k8s-wizard fetch-schema -k <version>` with its minor
+version (see `kubectl version`).
+
+### What is not offered
+
+Some kinds in the API are not objects you write YAML for: API queries (SubjectAccessReview,
+SelfSubjectAccessReview, TokenReview, …), sub-resources (Scale, Eviction, Binding, TokenRequest), and objects
+the system creates (PodCertificateRequest, ComponentStatus). They are left out of the picker; asking for one
+by name explains which `kubectl` command to use instead (e.g. `kubectl auth can-i`).
+
+Alpha and beta kinds are offered, but their APIs are often disabled in a cluster until you enable the feature
+gate. The server then answers `no matches for kind`.
 
 ### Validating manifests
 
 `k8s-wizard validate <files...>` runs offline. It checks for unknown fields (typos), missing required
 fields, wrong types (e.g. `replicas: "3"`), invalid choices (`restartPolicy: Sometimes`), invalid quantities
-(`128MB`), selectors that don't match pod labels, and the server rules listed above. It exits with status 1
+(`128MB`), selectors that don't match pod labels, wrong derived names, and the same server rules the
+generator uses (they share one rule table). It exits with status 1
 on problems, so it can run in CI.
 
 It cannot see your cluster's admission policies or cross-field rules of every resource, so for the final word use
@@ -71,7 +106,10 @@ It cannot see your cluster's admission policies or cross-field rules of every re
 | Prompt | What to do |
 | --- | --- |
 | Text / number | Type a value, or press **Enter** to skip an optional field. `*` marks required fields. |
-| Map (labels, data, limits…) | `key=value, key2=value2`. A suggested value in parentheses is used when you press **Enter**. |
+| Map (labels, data, limits…) | `key=value, key2=value2`. A suggested value in parentheses is used when you press **Enter**. In Secret `data`, `key=@path` reads a file and base64-encodes it. |
+| Certificate / PEM fields | Paste the value, or type `@path/to/file.pem`. |
+| Pick list | **↑/↓** and **Enter**. Open lists (e.g. Secret `type`) have **Other…** for a custom value. |
+| "choose …" (one of several) | Some objects need exactly one of a set of fields (a PersistentVolume's volume source); pick it, then fill it. |
 | List of values (command, args…) | One value per line. Press **Enter** on an empty line to finish. |
 | "Configure more optional fields of …" | **Space** to tick fields, **Enter** to continue (no ticks = skip). |
 | Anywhere | **Ctrl+C** cancels without writing anything. |
@@ -94,7 +132,7 @@ The schema is the Kubernetes OpenAPI spec from `github.com/kubernetes/kubernetes
 
 1. `$K8S_WIZARD_SCHEMA`, if set (a path to a `swagger.json`; when set, it is the only location used)
 2. `schema/k8s-swagger.json` inside the package (used in a source checkout)
-3. the user cache: `~/.cache/k8s-wizard/` (Linux), `~/Library/Caches/k8s-wizard/` (macOS), `%LOCALAPPDATA%\k8s-wizard\` (Windows)
+3. the user cache: `~/.cache/k8s-wizard/` (or `$XDG_CACHE_HOME/k8s-wizard/`)
 
 When none is found, it is downloaded into the user cache automatically. For offline machines, copy a
 `swagger.json` there or point `K8S_WIZARD_SCHEMA` at it.
@@ -123,7 +161,7 @@ peer dependencies ("Cannot read properties of null (reading 'edgesOut')"). This 
 | Path | Purpose |
 | --- | --- |
 | `src/index.ts` | CLI entry point (commander), central error handling |
-| `src/commands/` | `generate`, `stack`, `learn` command flows |
+| `src/commands/` | `generate`, `stack`, `learn`, `validate` command flows |
 | `src/schema/` | Schema download/loading, `$ref` resolution, resource lookup, field classification |
 | `src/prompts/` | Resource picker and the recursive, schema-driven prompt engine |
 | `src/builder/` | YAML output (key ordering, multi-document) and the visual builder TUI |
@@ -132,6 +170,7 @@ peer dependencies ("Cannot read properties of null (reading 'edgesOut')"). This 
 | `src/schema/enums.ts` | Allowed values for well-known fields (the Kubernetes spec only has them in prose) |
 | `src/prompts/rules.ts` | Server-side rules that decide which questions are required |
 | `src/schema/validator.ts` | Offline manifest validation (structure + server rules) |
+| `scripts/` | `fetch-schema.ts` (dev schema download) and `cluster-check.sh` (real-cluster check) |
 | `tests/` | Vitest suites. `all-resources.test.ts` drives the generator through every built-in kind with a simulated user and validates the output |
 
 ### Tests
@@ -142,8 +181,14 @@ peer dependencies ("Cannot read properties of null (reading 'edgesOut')"). This 
   [kind](https://kind.sigs.k8s.io) cluster, runs `kubectl apply --dry-run=server --validate=strict` on each file,
   and deletes the cluster again (`KEEP_CLUSTER=1` keeps it). `ALL=1` checks every resource kind; kinds whose
   alpha/beta API is not enabled in the cluster are reported as `skip`. You can also pass your own files.
-- API calls and system-created kinds (SubjectAccessReview, TokenReview, PodCertificateRequest, ...) are not offered:
-  asking for one explains which `kubectl` command to use instead.
+
+Last full run: 113 tests pass; with `ALL=1` the cluster check accepted all 62 checkable kinds on Kubernetes
+v1.37.0 (7 skipped because their alpha/beta APIs are disabled by default).
+
+```bash
+ALL=1 scripts/cluster-check.sh        # every kind; KEEP_CLUSTER=1 to reuse the cluster between runs
+scripts/cluster-check.sh my.yaml      # check your own files
+```
 
 ## License
 
