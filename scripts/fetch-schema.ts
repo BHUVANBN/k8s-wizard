@@ -3,7 +3,7 @@
 import { downloadSchema } from '../src/schema/fetcher.js';
 import { bundledSchemaPath } from '../src/schema/loader.js';
 
-const version = process.argv[2] ?? 'master';
+const version = process.argv[2] ?? 'latest';
 const target = bundledSchemaPath();
 
 console.log(`Downloading Kubernetes schema (${version})...`);

@@ -13,8 +13,24 @@ export interface ResourceType {
 
 const OBJECT_META_REF = '#/definitions/io.k8s.apimachinery.pkg.apis.meta.v1.ObjectMeta';
 
-/** Kinds that are API sub-resources / request objects rather than things you write YAML for. */
-const NON_MANIFEST_KINDS = new Set(['Binding', 'Eviction', 'Scale', 'TokenRequest']);
+/**
+ * Kinds that are API calls, sub-resources or system-created objects rather than things you write YAML for,
+ * with the reason shown when someone asks for them by name.
+ */
+export const NON_MANIFEST_KINDS: Record<string, string> = {
+  Binding: 'a scheduler sub-resource (pods/binding), created by the scheduler',
+  ComponentStatus: 'a read-only status API (deprecated)',
+  Eviction: 'a pods/eviction sub-resource; use "kubectl drain" or "kubectl evict"',
+  Scale: 'a sub-resource; use "kubectl scale"',
+  TokenRequest: 'a serviceaccounts/token sub-resource; use "kubectl create token"',
+  TokenReview: 'an API query, not a stored object',
+  SubjectAccessReview: 'an API query, not a stored object; use "kubectl auth can-i --as=<user>"',
+  LocalSubjectAccessReview: 'an API query, not a stored object; use "kubectl auth can-i -n <namespace> --as=<user>"',
+  SelfSubjectAccessReview: 'an API query, not a stored object; use "kubectl auth can-i"',
+  SelfSubjectRulesReview: 'an API query, not a stored object; use "kubectl auth can-i --list"',
+  SelfSubjectReview: 'an API query, not a stored object; use "kubectl auth whoami"',
+  PodCertificateRequest: 'created by the kubelet for pods that request certificates, not by users'
+};
 
 /** Ranks a Kubernetes API version: v1 > v2 ... stable > beta > alpha, higher numbers first. */
 export function versionRank(version: string): number {
@@ -119,7 +135,7 @@ export class SchemaResolver {
       // Shared meta types (DeleteOptions, WatchEvent, ...) carry many GVKs.
       if (!Array.isArray(gvks) || gvks.length !== 1) continue;
       const gvk = gvks[0];
-      if (!gvk?.kind || gvk.kind.endsWith('List') || NON_MANIFEST_KINDS.has(gvk.kind)) continue;
+      if (!gvk?.kind || gvk.kind.endsWith('List') || gvk.kind in NON_MANIFEST_KINDS) continue;
       // Only real objects with ObjectMeta (excludes Status, APIGroup, ...).
       if (def.properties?.metadata?.$ref !== OBJECT_META_REF) continue;
 

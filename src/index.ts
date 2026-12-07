@@ -92,7 +92,7 @@ program
 program
   .command('fetch-schema')
   .description('Download (or update) the Kubernetes OpenAPI schema used by the generator')
-  .option('-k, --k8s-version <version>', 'Kubernetes minor version, e.g. 1.31 (default: latest)', 'latest')
+  .option('-k, --k8s-version <version>', 'Kubernetes minor version, e.g. 1.31, "latest" (newest release) or "master" (unreleased)', 'latest')
   .action(
     wrap(async (options: { k8sVersion: string }) => {
       const target = (await findSchemaPath()) ?? userCacheSchemaPath();

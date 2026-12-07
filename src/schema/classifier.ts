@@ -65,6 +65,9 @@ const READ_ONLY_METADATA = new Set([
   'uid'
 ]);
 
+/** JSON-schema keywords that CRD structural schemas do not allow. */
+const CRD_FORBIDDEN = new Set(['$ref', '$schema', 'definitions', 'dependencies', 'id', 'patternProperties', 'additionalItems']);
+
 export interface ClassifyOptions {
   /** Whether the parent object's schema lists this field as required. */
   required?: boolean;
@@ -101,6 +104,9 @@ export class FieldClassifier {
       // Nested metadata (e.g. a Pod template): only labels matter by default.
       return fieldName === 'labels' ? FieldTier.Basic : FieldTier.Advanced;
     }
+
+    // CRD schemas (JSONSchemaProps): Kubernetes rejects these JSON-schema keywords.
+    if (options.siblings?.includes('x-kubernetes-preserve-unknown-fields') && CRD_FORBIDDEN.has(fieldName)) return FieldTier.Hidden;
 
     if (options.required) return FieldTier.Basic;
     // Pod-level resources (PodSpec.resources) are a niche feature; container resources are not.

@@ -1,4 +1,5 @@
 import { Validators } from '../utils/validators.js';
+import { isIP } from 'net';
 
 /**
  * Rules the API server enforces that the OpenAPI schema cannot express. They make the generator ask
@@ -23,6 +24,16 @@ export interface FieldRule {
   example?: string;
   /** Extra validation for text input. */
   validate?: (value: string) => true | string;
+  /** Text can be read from a file with @path (certificates, PEM bundles). */
+  fileInput?: boolean;
+}
+
+/** The server requires (exactly) one of these fields of the object at `path`. */
+export interface OneOfRule {
+  kinds: string[];
+  path: string;
+  fields: string[];
+  label: string;
 }
 
 const PVC_PATHS = [
@@ -32,6 +43,22 @@ const PVC_PATHS = [
 
 /** Accepts standard 5-field cron expressions and @-macros, as Kubernetes does. */
 export const validateCron = (value: string): true | string => Validators.cron(value);
+
+const DOMAIN_PATH = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+\/[A-Za-z0-9]([-A-Za-z0-9_.\/]*[A-Za-z0-9])?$/;
+const domainPath = (example: string) => (v: string) =>
+  DOMAIN_PATH.test(v) ? (true as const) : `Use a domain-prefixed name, e.g. ${example}`;
+const hasDot = (v: string) => (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(v) ? (true as const) : 'Use a domain with at least one dot, e.g. stable.example.com');
+const dns1035 = (v: string) => (/^[a-z]([-a-z0-9]*[a-z0-9])?$/.test(v) ? (true as const) : 'Lowercase letters, digits and "-", starting with a letter, e.g. v1');
+/** CIDR such as 10.0.0.0/16 or 2001:db8::/64. */
+export function validateCidr(v: string): true | string {
+  const [ip, bits, extra] = v.split('/');
+  const fam = isIP(ip ?? '');
+  const max = fam === 4 ? 32 : 128;
+  if (!fam || extra !== undefined || !/^\d+$/.test(bits ?? '') || Number(bits) > max) return 'Must be a CIDR, e.g. 10.200.0.0/16';
+  return true;
+}
+
+const req = (kinds: string[], path: string, ...fields: string[]): FieldRule[] => fields.map((field) => ({ kinds, path, field, required: true }));
 
 export const FIELD_RULES: FieldRule[] = [
   // Jobs must not restart with policy Always.
@@ -91,9 +118,111 @@ export const FIELD_RULES: FieldRule[] = [
     validate: (v) => (v.startsWith('/') ? true : 'Must be an absolute path starting with /, e.g. /api')
   },
 
+  // These names are fixed by the spec (set automatically by applyImpliedDefaults).
+  { kinds: ['APIService', 'CustomResourceDefinition'], path: 'metadata', field: 'name', skipIf: () => true },
+
+  // RBAC: a ClusterRoleBinding can only reference a ClusterRole.
+  { kinds: ['ClusterRoleBinding'], path: 'roleRef', field: 'kind', choices: ['ClusterRole'] },
+
+  // PodTemplates must contain a pod spec.
+  ...req(['PodTemplate'], '', 'template'),
+  ...req(['PodTemplate'], 'template', 'spec'),
+
+  // PersistentVolumes need a size, access modes and a volume source (see ONE_OF_RULES).
+  ...req(['PersistentVolume'], '', 'spec'),
+  ...req(['PersistentVolume'], 'spec', 'accessModes'),
+  {
+    kinds: ['PersistentVolume'],
+    path: 'spec',
+    field: 'capacity',
+    required: true,
+    example: 'storage=10Gi',
+    validate: (v: string) => (/(^|,)\s*storage\s*=/.test(v) ? true : 'Include the volume size, e.g. storage=10Gi')
+  },
+
+  // Networking
+  ...req(['ServiceCIDR'], '', 'spec'),
+  { kinds: ['ServiceCIDR'], path: 'spec', field: 'cidrs', required: true, validate: validateCidr },
+  { kinds: ['IngressClass'], path: 'spec', field: 'controller', required: true, validate: domainPath('example.com/ingress-controller') },
+  ...req(['VolumeAttributesClass'], '', 'parameters'),
+
+  // APIService: an external service needs a name and namespace.
+  ...req(['APIService'], 'spec.service', 'name', 'namespace'),
+
+  // Flow control: the type decides which section is required.
+  { kinds: ['PriorityLevelConfiguration'], path: 'spec', field: 'limited', required: (s) => s.type === 'Limited', skipIf: (s) => s.type !== 'Limited' },
+  { kinds: ['PriorityLevelConfiguration'], path: 'spec', field: 'exempt', skipIf: (s) => s.type !== 'Exempt' },
+  ...req(['PriorityLevelConfiguration'], 'spec.limited', 'limitResponse'),
+  { kinds: ['PriorityLevelConfiguration'], path: 'spec.limited.limitResponse', field: 'queuing', required: (s) => s.type === 'Queue', skipIf: (s) => s.type !== 'Queue' },
+
+  // Admission policies
+  ...req(['ValidatingAdmissionPolicy', 'MutatingAdmissionPolicy'], '', 'spec'),
+  ...req(['ValidatingAdmissionPolicy'], 'spec', 'matchConstraints'),
+  ...req(['MutatingAdmissionPolicy'], 'spec', 'matchConstraints', 'mutations', 'reinvocationPolicy'),
+  ...req(['ValidatingAdmissionPolicy', 'MutatingAdmissionPolicy'], 'spec.matchConstraints', 'resourceRules'),
+  ...['resourceRules', 'excludeResourceRules'].flatMap((list) =>
+    req(['ValidatingAdmissionPolicy', 'MutatingAdmissionPolicy'], `spec.matchConstraints.${list}`, 'apiGroups', 'apiVersions', 'operations', 'resources')
+  ),
+  {
+    kinds: ['MutatingAdmissionPolicy'],
+    path: 'spec.mutations',
+    field: 'applyConfiguration',
+    required: (s) => s.patchType === 'ApplyConfiguration',
+    skipIf: (s) => s.patchType !== 'ApplyConfiguration'
+  },
+  { kinds: ['MutatingAdmissionPolicy'], path: 'spec.mutations', field: 'jsonPatch', required: (s) => s.patchType === 'JSONPatch', skipIf: (s) => s.patchType !== 'JSONPatch' },
+  ...req(['ValidatingAdmissionPolicyBinding', 'MutatingAdmissionPolicyBinding'], '', 'spec'),
+  ...req(['ValidatingAdmissionPolicyBinding', 'MutatingAdmissionPolicyBinding'], 'spec', 'policyName'),
+  ...req(['ValidatingAdmissionPolicyBinding'], 'spec', 'validationActions'),
+
+  // Certificates
+  { kinds: ['CertificateSigningRequest'], path: 'spec', field: 'signerName', validate: domainPath('kubernetes.io/kube-apiserver-client') },
+  { kinds: ['CertificateSigningRequest'], path: 'spec', field: 'request', fileInput: true },
+  ...req(['CertificateSigningRequest'], 'spec', 'usages'),
+  { kinds: ['ClusterTrustBundle'], path: 'spec', field: 'signerName', validate: domainPath('example.com/my-signer') },
+  {
+    kinds: ['ClusterTrustBundle'],
+    path: 'spec',
+    field: 'trustBundle',
+    fileInput: true,
+    validate: (v: string) => (v.includes('-----BEGIN CERTIFICATE-----') ? true : 'Must contain PEM certificates — use @path/to/ca.pem')
+  },
+
+  // Aggregated APIs and CRDs
+  ...req(['APIService'], '', 'spec'),
+  { kinds: ['APIService'], path: 'spec', field: 'group', required: true, validate: hasDot },
+  { kinds: ['APIService'], path: 'spec', field: 'version', required: true, validate: dns1035 },
+  { kinds: ['CustomResourceDefinition'], path: 'spec', field: 'group', validate: hasDot },
+  ...req(['CustomResourceDefinition'], 'spec.versions', 'schema'),
+  // With a single version (the usual case) it must be served and be the storage version.
+  { kinds: ['CustomResourceDefinition'], path: 'spec.versions', field: 'served', default: 'true' },
+  { kinds: ['CustomResourceDefinition'], path: 'spec.versions', field: 'storage', default: 'true' },
+  ...req(['CustomResourceDefinition'], 'spec.versions.schema', 'openAPIV3Schema'),
+  // A structural schema needs a type at the root (usually object).
+  { kinds: ['CustomResourceDefinition'], path: 'spec.versions.schema.openAPIV3Schema', field: 'type', required: true },
+
   // LimitRange items: type is a fixed set.
   { kinds: ['LimitRange'], path: 'spec.limits', field: 'type', choices: ['Container', 'Pod', 'PersistentVolumeClaim'] }
 ];
+
+export const ONE_OF_RULES: OneOfRule[] = [
+  {
+    kinds: ['PersistentVolume'],
+    path: 'spec',
+    fields: ['csi', 'nfs', 'hostPath', 'local', 'iscsi', 'fc', 'cephfs', 'rbd', 'glusterfs', 'flexVolume'],
+    label: 'a volume source'
+  },
+  { kinds: ['ResourceSlice'], path: 'spec', fields: ['nodeName', 'nodeSelector', 'allNodes', 'perDeviceNodeSelection'], label: 'which nodes the devices are on' },
+  { kinds: ['VolumeAttachment'], path: 'spec.source', fields: ['persistentVolumeName', 'inlineVolumeSpec'], label: 'the volume to attach' },
+  { kinds: ['ValidatingAdmissionPolicy'], path: 'spec', fields: ['validations', 'auditAnnotations'], label: 'what the policy checks' },
+  { kinds: ['Ingress'], path: 'spec.rules.http.paths.backend', fields: ['service', 'resource'], label: 'the backend' }
+];
+
+export function findOneOf(kind: string | undefined, path: string[]): OneOfRule | undefined {
+  if (!kind) return undefined;
+  const p = normalizePath(path);
+  return ONE_OF_RULES.find((r) => r.path === p && r.kinds.includes(kind));
+}
 
 /** Strips list indexes: "spec.rules[0].http" -> "spec.rules.http". */
 export function normalizePath(path: string[]): string {

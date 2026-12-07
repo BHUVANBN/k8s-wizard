@@ -8,6 +8,7 @@ import { writeYaml, writeYamlFile, safeFileStem } from '../output/writer.js';
 import { VisualEngine } from '../builder/visual-engine.js';
 import { requireInteractive } from '../utils/terminal.js';
 import type { SchemaResolver } from '../schema/resolver.js';
+import { NON_MANIFEST_KINDS } from '../schema/resolver.js';
 import { loadResolver } from './shared.js';
 import { ManifestValidator } from '../schema/validator.js';
 
@@ -44,6 +45,10 @@ export function resolveResourceOrThrow(resolver: SchemaResolver, name: string): 
   if (defName) return defName;
 
   const needle = name.split('@')[0]!.toLowerCase();
+  const special = Object.keys(NON_MANIFEST_KINDS).find((k) => k.toLowerCase() === needle);
+  if (special) {
+    throw new UnknownResourceError(`${special} is ${NON_MANIFEST_KINDS[special]}, so there is no manifest to generate.`);
+  }
   const similar = [...new Set(
     resolver
       .getAllResourceTypes()

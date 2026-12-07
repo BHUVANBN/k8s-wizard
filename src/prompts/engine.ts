@@ -6,7 +6,9 @@ import { FieldClassifier, FieldTier } from '../schema/classifier.js';
 import { Validators } from '../utils/validators.js';
 import { getHint } from '../hints/index.js';
 import { OPEN_ENUM } from '../schema/enums.js';
-import { findRule, isRuleRequired } from './rules.js';
+import { findRule, findOneOf, isRuleRequired } from './rules.js';
+import fs from 'fs';
+import net from 'net';
 import type { FieldRule } from './rules.js';
 
 /** Values shared across the whole wizard run, used for smart defaults. */
@@ -30,7 +32,7 @@ const SKIP = Symbol('skip');
 const OTHER = Symbol('other');
 
 /** Keys asked first inside an object, in this order. */
-const FIELD_PRIORITY = ['metadata', 'name', 'namespace', 'labels', 'image', 'type', 'replicas', 'selector'];
+const FIELD_PRIORITY = ['metadata', 'name', 'namespace', 'labels', 'image', 'type', 'patchType', 'replicas', 'selector'];
 
 /** Containers-like arrays whose items' `name` must be a DNS label. */
 const DNS_LABEL_PARENTS = new Set(['containers', 'initContainers', 'ephemeralContainers', 'volumes', 'volumeMounts']);
@@ -97,6 +99,13 @@ const RBAC_GROUP = 'rbac.authorization.k8s.io';
  * still require (the schema marks them optional). Mutates and returns the document.
  */
 export function applyImpliedDefaults(doc: any): any {
+  // Names that Kubernetes derives from the spec.
+  if (doc?.kind === 'APIService' && doc.spec?.version && doc.spec?.group) {
+    doc.metadata = { ...doc.metadata, name: `${doc.spec.version}.${doc.spec.group}` };
+  }
+  if (doc?.kind === 'CustomResourceDefinition' && doc.spec?.names?.plural && doc.spec?.group) {
+    doc.metadata = { ...doc.metadata, name: `${doc.spec.names.plural}.${doc.spec.group}` };
+  }
   if (doc && typeof doc === 'object' && typeof doc.apiVersion === 'string' && doc.apiVersion.startsWith(`${RBAC_GROUP}/`)) {
     if (doc.roleRef && typeof doc.roleRef === 'object' && !doc.roleRef.apiGroup) {
       doc.roleRef = { apiGroup: RBAC_GROUP, ...doc.roleRef };
@@ -208,6 +217,25 @@ export class PromptEngine {
       }
     }
 
+    // The server requires one of a group of fields (e.g. a PersistentVolume's volume source).
+    const oneOf = findOneOf(context.state.kind, context.path);
+    if (oneOf) {
+      const options = oneOf.fields.filter((f) => f in properties);
+      if (options.length && !options.some((f) => results[f] !== undefined)) {
+        const chosen = await select<string>({
+          message: chalk.yellow(`${where}: choose ${oneOf.label}`) + chalk.red('*'),
+          choices: options.map((f) => {
+            const desc = shortDescription(this.resolver.deref(properties[f])?.description, 70);
+            return { name: f, value: f, ...(desc ? { description: desc } : {}) };
+          }),
+          loop: false,
+          pageSize: 12
+        });
+        const value = await this.promptField(chosen, properties[chosen], context, true, findRule(context.state.kind, context.path, chosen));
+        if (value !== undefined) results[chosen] = value;
+      }
+    }
+
     // A required object must not come out empty: make the user choose at least one field, and fill it.
     const candidates = [...optional, ...basicFields];
     if (requireOne && isEmpty() && candidates.length > 0) {
@@ -279,13 +307,23 @@ export class PromptEngine {
       }
 
       const isQuantity = refName(rawDef) === QUANTITY_REF;
+      const allowFile = def.format === 'byte' || !!rule?.fileInput;
       const validate = (v: string): boolean | string => {
         const val = v.trim();
         if (!val) {
           if (required) return 'This field is required';
           return true;
         }
+        if (isRootMetadata && name === 'name' && context.state.kind === 'IPAddress') {
+          return net.isIP(val) ? true : 'An IPAddress object is named after its IP, e.g. 10.96.0.20';
+        }
         if (isRootMetadata && name === 'name') return Validators.dnsName(val);
+        if (allowFile && val.startsWith('@')) {
+          const file = val.slice(1);
+          if (!fs.existsSync(file)) return `File not found: ${file}`;
+          if (rule?.validate) return rule.validate(fs.readFileSync(file, 'utf-8'));
+          return true;
+        }
         if (isRootMetadata && name === 'namespace') return Validators.dnsLabel(val);
         if (name === 'name' && DNS_LABEL_PARENTS.has(parent) && parent !== 'volumeMounts') return Validators.dnsLabel(val);
         if (isQuantity) return Validators.quantity(val);
@@ -293,8 +331,10 @@ export class PromptEngine {
         return true;
       };
 
-      const raw = (await input({ message, validate, ...(defaultValue ? { default: defaultValue } : {}) })).trim();
+      const fileMessage = allowFile ? `${message} ${chalk.gray('(or @path/to/file)')}` : message;
+      let raw = (await input({ message: fileMessage, validate, ...(defaultValue ? { default: defaultValue } : {}) })).trim();
       if (!raw) return undefined;
+      if (allowFile && raw.startsWith('@')) raw = fs.readFileSync(raw.slice(1), 'utf-8');
 
       if (isRootMetadata && name === 'name') context.state.rootName = raw;
       if (def.format === 'byte') return Buffer.from(raw, 'utf-8').toString('base64');
@@ -320,7 +360,7 @@ export class PromptEngine {
 
     // ---------- booleans ----------
     if (def.type === 'boolean') {
-      if (required) return await confirm({ message, default: false });
+      if (required) return await confirm({ message, default: rule?.default === 'true' });
       const picked = await select({
         message,
         choices: [
@@ -340,7 +380,7 @@ export class PromptEngine {
 
     // ---------- arrays ----------
     if (def.type === 'array') {
-      return await this.promptArray(name, def, newContext, message, required);
+      return await this.promptArray(name, def, newContext, message, required, rule);
     }
 
     // ---------- objects ----------
@@ -377,7 +417,14 @@ export class PromptEngine {
     return yaml.load(raw);
   }
 
-  private async promptArray(name: string, def: any, context: PromptContext, message: string, required: boolean): Promise<any[] | undefined> {
+  private async promptArray(
+    name: string,
+    def: any,
+    context: PromptContext,
+    message: string,
+    required: boolean,
+    rule?: FieldRule
+  ): Promise<any[] | undefined> {
     const itemDef = this.resolver.deref(def.items) ?? {};
     const items: any[] = [];
 
@@ -403,6 +450,7 @@ export class PromptEngine {
               const t = v.trim();
               if (!t) return required && items.length === 0 ? 'At least one value is required' : true;
               if ((itemDef.type === 'integer' || itemDef.type === 'number') && Number.isNaN(Number(t))) return 'Must be a number';
+              if (rule?.validate) return rule.validate(t);
               return true;
             }
           })
@@ -472,7 +520,7 @@ export class PromptEngine {
       let example = '';
       if (rule?.example) example = ` e.g. ${rule.example}`;
       else if (isQuantityMap) example = ' e.g. cpu=250m, memory=128Mi';
-      else if (valueDef.format === 'byte') example = ' (values are base64-encoded for you)';
+      else if (valueDef.format === 'byte') example = ' (values are base64-encoded for you; key=@file reads a file)';
 
       const raw = await input({
         message: `${message}${example ? chalk.gray(example) : ''}`,
@@ -496,6 +544,9 @@ export class PromptEngine {
               const qr = Validators.quantity(val);
               if (qr !== true) return `${k}: ${qr}`;
             }
+            if (valueDef.format === 'byte' && val.startsWith('@') && !fs.existsSync(val.slice(1))) {
+              return `${k}: file not found: ${val.slice(1)}`;
+            }
             if ((valueDef.type === 'integer' || valueDef.type === 'number') && Number.isNaN(Number(val))) {
               return `${k}: value must be a number`;
             }
@@ -511,7 +562,10 @@ export class PromptEngine {
       for (const [k, v] of Object.entries(parsed)) {
         if (valueDef.type === 'integer' || valueDef.type === 'number') out[k] = Number(v);
         else if (valueDef.type === 'boolean') out[k] = v === 'true';
-        else if (valueDef.format === 'byte') out[k] = Buffer.from(v, 'utf-8').toString('base64');
+        else if (valueDef.format === 'byte') {
+          const content = v.startsWith('@') ? fs.readFileSync(v.slice(1)) : Buffer.from(v, 'utf-8');
+          out[k] = content.toString('base64');
+        }
         else out[k] = v;
       }
 
@@ -525,7 +579,8 @@ export class PromptEngine {
     for (;;) {
       const key = (await input({ message: `${name} key` })).trim();
       if (!key) break;
-      const value = await this.promptField(key, valueRaw, context, false);
+      // A key without a value is meaningless: once a key is entered, its value is required.
+      const value = await this.promptField(key, valueRaw, context, true);
       if (value !== undefined) out[key] = value;
     }
     return Object.keys(out).length ? out : undefined;

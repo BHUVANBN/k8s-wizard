@@ -171,3 +171,12 @@ describe('Implied defaults', () => {
     expect(applyImpliedDefaults({ apiVersion: 'v1', kind: 'Pod', roleRef: {} })).toEqual({ apiVersion: 'v1', kind: 'Pod', roleRef: {} });
   });
 });
+
+describe('Derived names', () => {
+  it('names APIServices and CRDs as Kubernetes requires', () => {
+    expect(applyImpliedDefaults({ kind: 'APIService', metadata: {}, spec: { group: 'metrics.example.com', version: 'v1' } }).metadata.name)
+      .toBe('v1.metrics.example.com');
+    expect(applyImpliedDefaults({ kind: 'CustomResourceDefinition', metadata: {}, spec: { group: 'example.com', names: { plural: 'widgets' } } }).metadata.name)
+      .toBe('widgets.example.com');
+  });
+});

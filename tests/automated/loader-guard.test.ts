@@ -23,7 +23,7 @@ describe('Schema loader', () => {
   });
 
   it('builds download URLs for latest and pinned versions', () => {
-    expect(schemaUrlFor('latest')).toContain('/master/');
+    expect(schemaUrlFor('master')).toContain('/master/');
     expect(schemaUrlFor('1.31')).toContain('/release-1.31/');
     expect(schemaUrlFor('v1.30')).toContain('/release-1.30/');
     expect(() => schemaUrlFor('banana')).toThrow(/Invalid Kubernetes version/);

@@ -15,7 +15,7 @@ into the generator.
 - **Smart defaults**: labels, `selector.matchLabels` and Pod template labels default to the same values, so
   your Deployment's selector always matches its Pods. Container names default to the resource name.
 - **Correct types**: maps (`labels`, `data`, `resources.limits`) are entered as `key=value, key2=value2`.
-  `targetPort: 8080` stays a number and `targetPort: http` a named port. Secret `data` is base64-encoded for you.
+  `targetPort: 8080` stays a number and `targetPort: http` a named port. Secret `data` is base64-encoded for you, and `key=@file` (or `@file` for certificate fields) reads the value from a file.
   Quantities (`500m`, `128Mi`) and label syntax are validated as you type.
 - **Knows what the API server will reject**: Jobs are asked for `restartPolicy` (Never/OnFailure), Services
   must get a port (or an `externalName`), PVCs a size, Ingress paths must start with `/`, CronJob schedules
@@ -51,7 +51,7 @@ k8s-wizard learn --list             # list all topics and ids
 
 k8s-wizard validate app.yaml more.yaml   # check files offline against the schema
 
-k8s-wizard fetch-schema             # update the schema to the latest Kubernetes
+k8s-wizard fetch-schema             # update the schema to the newest released Kubernetes
 k8s-wizard fetch-schema -k 1.31     # use the schema of a specific Kubernetes version
 k8s-wizard doctor                   # show which schema is used and check the setup
 ```
@@ -140,7 +140,10 @@ peer dependencies ("Cannot read properties of null (reading 'edgesOut')"). This 
   common kinds with every optional field near the top filled in. Each result must pass the validator.
 - `scripts/cluster-check.sh` writes sample manifests for the common kinds and a full stack, creates a throwaway
   [kind](https://kind.sigs.k8s.io) cluster, runs `kubectl apply --dry-run=server --validate=strict` on each file,
-  and deletes the cluster again (`KEEP_CLUSTER=1` keeps it). You can also pass your own files.
+  and deletes the cluster again (`KEEP_CLUSTER=1` keeps it). `ALL=1` checks every resource kind; kinds whose
+  alpha/beta API is not enabled in the cluster are reported as `skip`. You can also pass your own files.
+- API calls and system-created kinds (SubjectAccessReview, TokenReview, PodCertificateRequest, ...) are not offered:
+  asking for one explains which `kubectl` command to use instead.
 
 ## License
 

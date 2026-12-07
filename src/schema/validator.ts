@@ -2,6 +2,8 @@ import yaml from 'js-yaml';
 import type { SchemaResolver } from './resolver.js';
 import { OPEN_ENUM } from './enums.js';
 import { Validators } from '../utils/validators.js';
+import { isIP } from 'net';
+import { FIELD_RULES, ONE_OF_RULES, isRuleRequired } from '../prompts/rules.js';
 
 export interface ValidationIssue {
   /** Document index in the file (0-based). */
@@ -65,7 +67,13 @@ export class ManifestValidator {
     if (!doc.metadata?.name && !doc.metadata?.generateName) {
       issues.push({ doc: docIndex, path: 'metadata.name', message: 'missing required field' });
     }
-    for (const [path, message] of semanticChecks(doc)) issues.push({ doc: docIndex, path, message });
+    const seen = new Set<string>();
+    for (const [path, message] of [...semanticChecks(doc), ...ruleChecks(doc)]) {
+      // The same requirement can be expressed by both checks; report it once per field.
+      if (seen.has(path)) continue;
+      seen.add(path);
+      issues.push({ doc: docIndex, path, message });
+    }
     return issues;
   }
 
@@ -138,6 +146,56 @@ export class ManifestValidator {
         return;
     }
   }
+}
+
+/** Every object found at a dotted path; list fields are expanded ("spec.rules.http" walks each rule). */
+function objectsAt(doc: any, path: string): { value: any; path: string }[] {
+  let current: { value: any; path: string }[] = [{ value: doc, path: '' }];
+  for (const seg of path ? path.split('.') : []) {
+    const next: { value: any; path: string }[] = [];
+    for (const { value, path: p } of current) {
+      const child = value?.[seg];
+      const base = p ? `${p}.${seg}` : seg;
+      if (Array.isArray(child)) child.forEach((c, i) => next.push({ value: c, path: `${base}[${i}]` }));
+      else if (child !== undefined) next.push({ value: child, path: base });
+    }
+    current = next;
+  }
+  return current.filter((c) => c.value !== null && typeof c.value === 'object' && !Array.isArray(c.value));
+}
+
+/** Applies the generator's rule table (src/prompts/rules.ts) to a manifest, so both always agree. */
+export function ruleChecks(doc: any): [string, string][] {
+  const out: [string, string][] = [];
+  const at = (p: string, f: string) => (p ? `${p}.${f}` : f);
+  for (const rule of FIELD_RULES) {
+    if (!rule.kinds.includes(doc.kind)) continue;
+    for (const { value: obj, path } of objectsAt(doc, rule.path)) {
+      const v = obj[rule.field];
+      if (v === undefined) {
+        if (!rule.skipIf?.(obj) && isRuleRequired(rule, obj)) out.push([at(path, rule.field), 'required by the API server']);
+        continue;
+      }
+      if (rule.choices && typeof v === 'string' && !rule.choices.includes(v)) {
+        out.push([at(path, rule.field), `must be one of: ${rule.choices.join(', ')}`]);
+      }
+      // Text rules apply to strings and lists of strings (map rules validate key=value input and are skipped here).
+      if (rule.validate && !rule.fileInput && !rule.example) {
+        for (const item of Array.isArray(v) ? v : [v]) {
+          if (typeof item !== 'string') continue;
+          const r = rule.validate(item);
+          if (r !== true) out.push([at(path, rule.field), r]);
+        }
+      }
+    }
+  }
+  for (const rule of ONE_OF_RULES) {
+    if (!rule.kinds.includes(doc.kind)) continue;
+    for (const { value: obj, path } of objectsAt(doc, rule.path)) {
+      if (!rule.fields.some((f) => obj[f] !== undefined)) out.push([path || '(root)', `choose ${rule.label}: one of ${rule.fields.join(', ')}`]);
+    }
+  }
+  return out;
 }
 
 /**
@@ -247,6 +305,33 @@ export function semanticChecks(doc: any): [string, string][] {
         }
       });
     });
+  }
+
+  if (kind === 'PersistentVolume' && isObj(doc.spec)) {
+    const s = doc.spec;
+    if (!s.capacity?.storage) out.push(['spec.capacity.storage', 'the volume size is required, e.g. storage: 10Gi']);
+    if (!Array.isArray(s.accessModes) || s.accessModes.length === 0) out.push(['spec.accessModes', 'at least one access mode is required']);
+    const sources = ['awsElasticBlockStore', 'azureDisk', 'azureFile', 'cephfs', 'cinder', 'csi', 'fc', 'flexVolume', 'flocker',
+      'gcePersistentDisk', 'glusterfs', 'hostPath', 'iscsi', 'local', 'nfs', 'photonPersistentDisk', 'portworxVolume',
+      'quobyte', 'rbd', 'scaleIO', 'storageos', 'vsphereVolume'];
+    if (!sources.some((k) => s[k])) out.push(['spec', 'a volume source is required (e.g. csi, nfs, hostPath, local)']);
+  }
+
+  const name = doc.metadata?.name;
+  if (kind === 'APIService' && isObj(spec) && spec.group && spec.version && name !== `${spec.version}.${spec.group}`) {
+    out.push(['metadata.name', `must be "${spec.version}.${spec.group}" (version.group)`]);
+  }
+  if (kind === 'CustomResourceDefinition' && isObj(spec) && spec.group && spec.names?.plural && name !== `${spec.names.plural}.${spec.group}`) {
+    out.push(['metadata.name', `must be "${spec.names.plural}.${spec.group}" (plural.group)`]);
+  }
+  if (kind === 'CustomResourceDefinition' && Array.isArray(spec.versions) && spec.versions.filter((v: any) => v?.storage === true).length !== 1) {
+    out.push(['spec.versions', 'exactly one version must have storage: true']);
+  }
+  if (kind === 'IPAddress' && typeof name === 'string' && !isIP(name)) {
+    out.push(['metadata.name', 'must be the IP address itself, e.g. 10.96.0.20']);
+  }
+  if (kind === 'ClusterRoleBinding' && doc.roleRef?.kind && doc.roleRef.kind !== 'ClusterRole') {
+    out.push(['roleRef.kind', 'a ClusterRoleBinding can only reference a ClusterRole']);
   }
 
   return out;
