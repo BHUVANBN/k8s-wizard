@@ -11,9 +11,6 @@ into the generator.
 
 https://github.com/user-attachments/assets/4bb6e4d3-118d-4fda-aa26-2b4a6e71333f
 
-A 5-minute narrated walkthrough with captions: the resource picker, generating a Deployment, the
-visual builder, `stack`, `validate`, applying the result to a real cluster, and learn mode. Everything shown is
-a real recording of the CLI.
 
 ## Features
 
