@@ -7,6 +7,14 @@ Kubernetes OpenAPI schema, so you don't have to remember YAML structure. It also
 curriculum that covers Kubernetes from the architecture to production patterns, with a shortcut from any topic
 into the generator.
 
+## Demo
+
+https://github.com/user-attachments/assets/4bb6e4d3-118d-4fda-aa26-2b4a6e71333f
+
+A 5-minute narrated walkthrough with captions: the resource picker, generating a Deployment, the
+visual builder, `stack`, `validate`, applying the result to a real cluster, and learn mode. Everything shown is
+a real recording of the CLI.
+
 ## Features
 
 - **Schema-driven**: every field, type, enum and required flag comes from the official Kubernetes OpenAPI spec.
